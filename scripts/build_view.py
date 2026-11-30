@@ -22,6 +22,10 @@ def main():
     ap.add_argument("--max-chars", type=int, default=1200)
     args = ap.parse_args()
 
+    if not Path(args.judgments).exists():
+        raise SystemExit(f"판정 파일이 없습니다: {args.judgments}\n"
+                         "터미널에 입력하세요 (VS Code 실행 버튼은 옵션을 넘기지 못함):\n"
+                         "  python scripts/build_view.py --judgments data/processed/judgments_baseline_dev300s.csv")
     t = pd.read_csv(args.texts)
     j = pd.read_csv(args.judgments)
     is_mock = "mock" in Path(args.judgments).name

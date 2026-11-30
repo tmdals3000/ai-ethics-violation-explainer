@@ -43,6 +43,13 @@ def main():
     ap.add_argument("--max-chars", type=int, default=1200)
     args = ap.parse_args()
 
+    if not args.mock and not args.judgments:
+        raise SystemExit("판정 파일을 지정하세요 (VS Code 실행 버튼은 옵션을 넘기지 못하니 터미널에 입력):\n"
+                         "  python scripts/build_team_eval.py --judgments data/processed/judgments_baseline_dev300s.csv "
+                         "data/processed/judgments_team_dev300s.csv")
+    missing = [f for f in args.judgments if not Path(f).exists()]
+    if missing:
+        raise SystemExit(f"판정 파일이 없습니다: {missing}")
     t = pd.read_csv(args.texts)
     frames, files = [], []
     if args.mock:

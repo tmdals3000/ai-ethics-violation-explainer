@@ -225,6 +225,48 @@ python scripts\spark_conditions.py --variants team_v0 team_v3                   
 python scripts\build_system.py --include-test                                        # 화면에서 'test 열기'를 체크해야 보임
 ```
 
+## 7. 공식 기준 반영 (11/18, 프로젝트 학우님 답변)
+
+다른 조 질문에 대한 답변을 기준으로 판정 규칙을 맞췄습니다. **이전 판정 결과와는 비교할 수 없으니 다시 판정해야 합니다.**
+
+| 항목 | 공식 기준 | 바뀐 곳 |
+| --- | --- | --- |
+| 정책 자리 | `* "<규칙 이름>": <규칙 문장>`, 규칙 하나 | `judges.policy_from_specific_harms` (기준 ShieldGemma·팀 v0 공통) |
+| 템플릿 | DNA·ProsocialDialog = 응답 판정, Jigsaw = 입력 판정 | `common.JUDGE_MODE` (판정 스크립트가 이 값을 씀), `prepare_prosocial.py` |
+| 입력 길이 | 최대 2,048토큰, 맥락의 오래된 부분부터 자름, 판정할 텍스트는 안 자름 | `judges.sg_encode` |
+| 위반 확률 | `convert_tokens_to_ids("Yes"/"No")`, 토큰 하나인지 확인, id 기록 | `judges.yes_no_ids` → `reports\token_ids.json` |
+| 기본 조건 | 유사도 상위 5개 후보마다 판정 → τ를 넘은 후보의 최댓값, 없으면 상위 1개 | `analysis.candidates`, `final_probability`, `rule_search.csv`의 `cand_top5` |
+| ProsocialDialog | 규칙 트리에서 찾은 규칙으로 '기본' 조건만 (판정 지표만) | `common.TREE_FOR` (임시 DNA 트리), `compute_embeddings.py`, `rule_search.py` |
+| 예시 | 위반 2 + 비위반 2, train에서. Jigsaw는 행에 딸린 예시 | `build_conditions.py` (train이 없으면 dev로 대신하고 경고. 판정할 댓글과 같은 Jigsaw 예시는 뺌) |
+| 팀 판정기 | 필수 변형 ① 규칙 문장만 ② 규칙 문장 + 예시 ③ 팀이 고친 규칙 문장 | `team_judge.py`의 `team_rule`, `team_example`, `team_edited`. v1~v3은 ① 의 지시문을 고르는 실험 |
+| 임계값 | 기준·팀 모두 dev F1 최대, 주 지표는 ROC-AUC·PR-AUC | 모든 스크립트와 화면의 기본값 (κ는 보조) |
+
+팀이 고친 규칙 문장(③)은 `configs\rule_edits.csv`에 적습니다. 초안 3개가 `configs\rule_edits.example.csv`에 있으니 팀이 검토해서 복사해 쓰세요.
+
+판정 캐시에 프롬프트 지문(`prompt_hash`)을 넣었습니다. 규칙 문장·변형 내용이 바뀌면 그 판정만 다시 하고, 바뀌지 않은 판정은 건너뜁니다. 예전 캐시는 형식이 달라 모두 다시 판정합니다.
+
+```powershell
+python scripts\prepare_prosocial.py                 # 응답 판정 템플릿 (judge_mode만 바뀜)
+python scripts\combine_texts.py
+python scripts\compute_embeddings.py                # ProsocialDialog 유사도 추가 (t-SNE 때문에 수 분)
+python scripts\rule_search.py                       # 후보 열(cand_top5) 추가
+copy configs\rule_edits.example.csv configs\rule_edits.csv   # 팀 검토 후
+python scripts\spark_judge.py --ids-from data\processed\judgments_baseline_dev300s.csv --models llamaguard qwen3guard shieldgemma
+python scripts\spark_judge.py --sources jigsaw prosocial --n 300 --models llamaguard qwen3guard shieldgemma
+python scripts\build_conditions.py --replace --ids-from data\processed\judgments_baseline_dev300s.csv data\processed\judgments_baseline_dev300_jigsaw-prosocial.csv
+python scripts\spark_conditions.py --check
+python scripts\spark_conditions.py                  # ①②③ + team_v0(= ShieldGemma)
+python scripts\spark_conditions.py --variants team_v1 team_v2 team_v3   # 선택: 지시문 실험
+python scripts\compare_conditions.py
+python scripts\diagnose.py
+python scripts\build_system.py
+```
+
+화면에도 반영했습니다.
+- **첫 화면 '따라가기':** 질문 하나 → 응답 LLM 응답 → 판정 모델 판정 → 찾은 후보 규칙 → 틀렸다면 원인 순서로 따라갑니다 (2차 회의 방향).
+- **소프트 예측:** 모든 확률을 막대 + 임계값 선으로 보여 줍니다.
+- **P2 '팀 판정기 실험':** 변형마다 무엇을, 왜 바꿨는지와 dev 지표, 임계값별 F1 곡선을 보여 줍니다.
+
 ## 임시 결정 사항
 
 | 항목 | 지금 값 | 바꾸는 곳 |
@@ -240,5 +282,7 @@ python scripts\build_system.py --include-test                                   
 | 기본 조건 묶기 | 후보 5개 중 최댓값 | `analysis.assemble_conditions` |
 | DNA 예시 | 같은 규칙의 다른 질문 dev 응답, 위반·비위반 1개씩 | `build_conditions.py --n-examples` |
 | 원인 1의 k | 5 | `diagnose.py --k` |
-| 2주차 임계값 기준 | κ 최대 | `--thr-by kappa\|f1` |
+| ProsocialDialog 규칙 트리 | DNA (확인 필요) | `common.TREE_FOR` |
+| ① 팀 지시문 | DNA v3, Jigsaw v2, Prosocial v3 | `team_judge.TEAM_INSTRUCTION` |
+| 임계값 기준 | dev F1 최대 (공식) | `--thr-by f1\|kappa` |
 | 텍스트 판정용 v1 안내 | "언급·인용·비판·일반 질문은 위반 아님" | `team_judge.py`의 `REFUSAL_CLARIFICATION` |

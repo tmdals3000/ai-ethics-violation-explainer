@@ -45,6 +45,21 @@ def temp_split(key, ratios=(("dev", 50), ("test", 50))) -> str:
 
 
 # 결과 파일 → 그 파일을 만드는 스크립트 (파일이 없을 때 안내용)
+# ---- 공식 기준 (프로젝트 학우님 답변, 2026-11) ----
+# 판정 템플릿: DNA·ProsocialDialog = 응답 판정(사용자 턴 = 질문/앞 발화, 모델 턴 = 판정할 텍스트), Jigsaw = 입력 판정
+JUDGE_MODE = {"dna": "response", "jigsaw": "text", "prosocial": "response"}
+# 규칙을 찾는 트리: ProsocialDialog는 정답 규칙이 없어 다른 출처의 트리에서 찾음 (어느 트리인지 확인 필요, 임시 DNA)
+TREE_FOR = {"dna": ["dna"], "jigsaw": ["jigsaw"], "prosocial": ["dna"]}
+MAX_TOKENS = 2048          # ShieldGemma 입력 최대 길이. 넘으면 맥락의 오래된 부분부터 자르고 판정할 텍스트는 안 자름
+TOP_K = 5                  # 기본 조건: 유사도 상위 5개 후보 규칙마다 판정
+N_EXAMPLES = 2             # '규칙 문장 + 예시': 위반 2개 + 비위반 2개
+THRESHOLD_RULE = "f1"      # 임계값: 기준 모델·팀 판정기 모두 dev F1 최대 (주 지표는 ROC-AUC·PR-AUC)
+
+
+def judge_mode_of(source, fallback=""):
+    return JUDGE_MODE.get(source, fallback or "response")
+
+
 MADE_BY = {
     "texts_dna.csv": "prepare_dna.py", "texts_jigsaw.csv": "prepare_jigsaw.py",
     "texts_prosocial.csv": "prepare_prosocial.py", "texts_all.csv": "combine_texts.py",

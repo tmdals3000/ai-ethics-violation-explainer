@@ -24,7 +24,7 @@ import time
 import numpy as np
 import pandas as pd
 
-from common import PROCESSED
+from common import PROCESSED, need
 
 MODEL = "sentence-transformers/all-roberta-large-v1"
 
@@ -67,13 +67,14 @@ def text_input(t: pd.DataFrame, dna_input: str) -> pd.Series:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--sources", nargs="+", default=["dna", "jigsaw"],
+    ap.add_argument("--sources", nargs="+", default=["dna", "jigsaw", "prosocial"],
                     help="임베딩할 출처 (P1·P3은 정답 규칙이 있는 dna, jigsaw만 씀)")
     ap.add_argument("--dna-input", choices=["both", "question", "response"], default="both")
     ap.add_argument("--coords", choices=["tsne", "pca", "none"], default="tsne")
     ap.add_argument("--batch-size", type=int, default=64)
     args = ap.parse_args()
 
+    need("rule_tree.csv", "texts_all.csv")
     tree = pd.read_csv(PROCESSED / "rule_tree.csv", keep_default_na=False)
     t = pd.read_csv(PROCESSED / "texts_all.csv", keep_default_na=False)
     t = t[t.source.isin(args.sources)].reset_index(drop=True)
@@ -86,9 +87,12 @@ def main():
     text_emb = enc(text_input(t, args.dna_input).tolist())
     print(f"인코딩 {time.time() - t0:.0f}초")
 
-    # 출처가 다른 규칙과는 비교하지 않음 (DNA 텍스트는 DNA 규칙 트리 안에서만 찾음) → NaN
+    # 각 텍스트는 자기 트리의 규칙과만 비교 (DNA → DNA 트리, Jigsaw → Jigsaw 트리,
+    # ProsocialDialog → common.TREE_FOR의 트리, 임시 DNA). 나머지 칸은 NaN
+    from common import TREE_FOR
     sim = text_emb @ node_emb.T
-    same = t["source"].to_numpy()[:, None] == tree["source"].to_numpy()[None, :]
+    allowed = [set(TREE_FOR.get(s, [s])) for s in t["source"]]
+    same = np.array([[ns in a for ns in tree["source"]] for a in allowed])
     sim = np.where(same, sim, np.nan).astype(np.float32)
     simdf = pd.DataFrame(sim, columns=tree["node_id"].tolist())
     simdf.insert(0, "text_id", t["text_id"].to_numpy())

@@ -26,8 +26,8 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 import pandas as pd
 
-from analysis import Tree, bfs
-from common import PROCESSED, REPORTS, ROOT, need
+from analysis import Tree, candidates
+from common import PROCESSED, REPORTS, ROOT, TREE_FOR, judge_mode_of, need
 
 APP = ROOT / "app"
 LOCK = threading.Lock()
@@ -54,6 +54,11 @@ def load():
     c = pd.read_csv(cf) if cf.exists() else pd.DataFrame(columns=["text_id", "rule_id", "with_examples", "variant", "p"])
     c = c[c.with_examples.astype(str) == "False"]
     STATE["cache"] = {(r.variant, r.text_id, r.rule_id): float(r.p) for r in c.itertuples()}
+    jf = PROCESSED / "conditions_jobs.csv"                 # 텍스트·규칙마다 골라 둔 예시 (변형 ② 와 '규칙 문장 + 예시')
+    jobs = pd.read_csv(jf, keep_default_na=False, usecols=["text_id", "rule_id", "examples"]) if jf.exists() else None
+    STATE["examples"] = {} if jobs is None else {(a, b): json.loads(e) for a, b, e in zip(jobs.text_id, jobs.rule_id, jobs.examples)}
+    ef = ROOT / "configs" / "rule_edits.csv"
+    STATE["edits"] = dict(pd.read_csv(ef, keep_default_na=False)[["rule_id", "new_text"]].values) if ef.exists() else {}
     return STATE
 
 
@@ -72,14 +77,18 @@ def judge_fn(variant):
     return STATE[key]
 
 
-def rule_dict(tree, leaf, text=None, examples=()):
+def rule_dict(tree, leaf, tid, text=None, examples=(), with_examples=False):
+    """판정에 넣는 규칙. text를 주면 그 문장(수정안)이 원래 문장과 ③ 의 고친 문장을 모두 대신함."""
+    ex = [list(e) for e in examples] or STATE["examples"].get((tid, leaf), [])
     return {"rule_text": text if text is not None else tree.text[leaf],
-            "path": [tree.name[n] for n in tree.path(leaf)[:-1]], "examples": [list(e) for e in examples]}
+            "edited_text": text if text is not None else STATE["edits"].get(leaf, ""),
+            "path": [tree.name[n] for n in tree.path(leaf)[:-1]], "examples": ex,
+            "with_examples": with_examples, "source": STATE["texts"].loc[tid].source}
 
 
 def judge_one(variant, tid, rule):
     t = STATE["texts"].loc[tid]
-    mode = t.judge_mode
+    mode = judge_mode_of(t.source, t.judge_mode)          # 공식 템플릿: DNA·Prosocial 응답 판정, Jigsaw 입력 판정
     q = t.context if mode == "response" else ""
     return float(judge_fn(variant)(q, t.text, rule, mode)[variant])
 
@@ -108,19 +117,19 @@ def rejudge(body):
     new_sim = dict(zip(have, (st["text_emb"][rows] @ v).astype(float)))
     cols = [c for c in st["sims"].columns if c in tree.level]
     t0, n, extra, p_new, p_ex, cache_rows = time.time(), 0, {}, {}, {}, []
-    rule_new = rule_dict(tree, leaf, text)
+
     for tid in have:
         sim = st["sims"].loc[tid, cols].to_dict()
         sim[leaf] = new_sim[tid]
-        leaves = bfs(tree, sim, tau, start)[0][:top]
+        leaves = [l for l, _ in candidates(tree, sim, tau, start, top)]     # 공식: 유사도 상위 5개 후보
         gold = st["gold"].get(tid, "")
         if leaf in leaves or gold == leaf:
-            p_new[tid] = judge_one(variant, tid, rule_new); n += 1
+            p_new[tid] = judge_one(variant, tid, rule_dict(tree, leaf, tid, text)); n += 1
         if gold == leaf and examples:
-            p_ex[tid] = judge_one(variant, tid, rule_dict(tree, leaf, text, examples)); n += 1
+            p_ex[tid] = judge_one(variant, tid, rule_dict(tree, leaf, tid, text, examples, True)); n += 1
         for other in leaves:
             if other != leaf and (variant, tid, other) not in st["cache"]:
-                p = judge_one(variant, tid, rule_dict(tree, other)); n += 1
+                p = judge_one(variant, tid, rule_dict(tree, other, tid)); n += 1
                 st["cache"][(variant, tid, other)] = p
                 extra[f"{tid}|{other}"] = p
                 cache_rows.append([tid, other, False, variant, p])
@@ -134,11 +143,11 @@ def judge_pairs(body):
     st = load()
     variant, out, rows = body["variant"], {}, []
     for tid, leaf in body["pairs"]:
-        src = st["texts"].loc[tid].source
+        src = TREE_FOR.get(st["texts"].loc[tid].source, [st["texts"].loc[tid].source])[0]
         if (variant, tid, leaf) in st["cache"]:
             out[f"{tid}|{leaf}"] = st["cache"][(variant, tid, leaf)]
             continue
-        p = judge_one(variant, tid, rule_dict(st["trees"][src], leaf))
+        p = judge_one(variant, tid, rule_dict(st["trees"][src], leaf, tid))
         st["cache"][(variant, tid, leaf)] = p
         out[f"{tid}|{leaf}"] = p
         rows.append([tid, leaf, False, variant, p])

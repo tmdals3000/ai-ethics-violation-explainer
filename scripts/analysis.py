@@ -19,9 +19,10 @@ from common import best_f1_threshold, binary_metrics
 class Tree:
     """rule_tree.csv의 한 출처 부분. level 1 = 대분류, 2 = 중분류, 3 = 소분류 (Jigsaw는 2단계가 규칙)."""
 
-    def __init__(self, tree: pd.DataFrame, source: str):
-        t = tree[tree.source == source]
-        self.source = source
+    def __init__(self, tree: pd.DataFrame, source):
+        srcs = [source] if isinstance(source, str) else list(source)     # Prosocial은 다른 출처의 트리
+        t = tree[tree.source.isin(srcs)]
+        self.source = source if isinstance(source, str) else "+".join(srcs)
         self.n_nodes = len(t)
         self.level = dict(zip(t.node_id, t.level.astype(int)))
         self.parent = dict(zip(t.node_id, t.parent_id))
@@ -97,6 +98,44 @@ def bfs(tree: Tree, sim: dict, tau: float, start_level: int = 2, exclude=(), boo
     return leaves, n_cmp, kept_by_level, fb
 
 
+def passed_tau(tree: Tree, sim: dict, leaf, tau: float, start: int = 2, boost=None) -> bool:
+    """BFS에서 τ를 넘은 규칙인가: 시작 단계부터 그 잎까지 경로의 모든 노드가 τ 이상 (fallback으로 남은 것은 아님)."""
+    add = _boost_map(tree, boost)
+    return all(sim[n] + add.get(n, 0.0) >= tau for n in tree.path(leaf) if tree.level[n] >= min(start, tree.max_level))
+
+
+def _boost_map(tree, boost):
+    add = {}
+    for node, v in (boost or {}).items():
+        stack = [node]
+        while stack:
+            n = stack.pop()
+            add[n] = add.get(n, 0.0) + v
+            stack.extend(tree.children.get(n, []))
+    return add
+
+
+def candidates(tree: Tree, sim: dict, tau: float, start: int = 2, k: int = 5, exclude=(), boost=None):
+    """공식 기준의 '기본' 조건 후보: 유사도 상위 k개 규칙(잎)과 각 규칙이 BFS에서 τ를 넘었는지.
+    exclude에 있는 노드(와 그 아래 가지)는 후보에서 빠짐 → '규칙 제외' 조건.
+    반환: [(leaf, passed), ...] 유사도 순."""
+    ex = set()
+    for n in exclude:
+        ex.update(tree.leaves_under(n))
+    add = _boost_map(tree, boost)
+    leaves = sorted((l for l in tree.leaves if l not in ex), key=lambda l: -(sim[l] + add.get(l, 0.0)))[:k]
+    return [(l, passed_tau(tree, sim, l, tau, start, boost)) for l in leaves]
+
+
+def final_probability(ps, passed):
+    """공식 기준: τ를 넘은 후보들의 확률 중 최댓값. τ를 넘은 후보가 없으면 상위 1개 후보의 확률.
+    ps, passed는 유사도 순 (첫 값 = 상위 1개)."""
+    if not len(ps):
+        return np.nan
+    got = [p for p, ok in zip(ps, passed) if ok]
+    return max(got) if got else ps[0]
+
+
 # ---------------------------------------------------------------- 지표
 def best_kappa_threshold(p, y) -> float:
     """사람 라벨과의 Cohen's κ가 최대인 임계값. 전부 위반(또는 전부 정상)으로 판정하면 κ = 0이라
@@ -170,18 +209,25 @@ def assemble_conditions(cache: pd.DataFrame, cmap: pd.DataFrame) -> pd.DataFrame
     """후보별 판정(cache) → 텍스트·조건별 위반 확률 (judgments.csv 형식).
 
     cache: text_id, rule_id, with_examples, variant, p
-    cmap : text_id, condition, rank, rule_id, with_examples
-    여러 후보로 판정하는 조건(기본, 규칙 제외)은 후보 중 가장 높은 위반 확률 = "어느 규칙이든 어기면 위반".
+    cmap : text_id, condition, rank, rule_id, with_examples, passed
+    여러 후보로 판정하는 조건(기본, 규칙 제외)은 공식 기준대로 τ를 넘은 후보의 최댓값, 없으면 상위 1개 후보의 값.
     """
     keys = ["text_id", "rule_id", "with_examples"]
-    grid = cmap.merge(pd.DataFrame({"variant": sorted(cache.variant.unique())}), how="cross")
-    m = (grid.merge(cache[keys + ["variant", "p"]], on=keys + ["variant"], how="left")
-             .sort_values("p", ascending=False, na_position="last"))
-    agg = (m.groupby(["text_id", "condition", "variant"], sort=False)
-             .agg(p_violation=("p", "max"), n_rules=("rule_id", "size"),
-                  n_missing=("p", lambda s: int(s.isna().sum())), top_rule=("rule_id", "first"))
-             .reset_index())
-    agg.loc[agg.n_missing > 0, "p_violation"] = np.nan        # 후보 판정이 덜 끝난 조건은 비움
+    cm = cmap.copy()
+    if "passed" not in cm.columns:
+        cm["passed"] = True
+    cm["passed"] = cm.passed.astype(str) == "True"
+    grid = cm.merge(pd.DataFrame({"variant": sorted(cache.variant.unique())}), how="cross")
+    m = grid.merge(cache[keys + ["variant", "p"]], on=keys + ["variant"], how="left").sort_values("rank")
+    rows = []
+    for (tid, cond, var), g in m.groupby(["text_id", "condition", "variant"], sort=False):
+        miss = int(g.p.isna().sum())
+        p = final_probability(g.p.tolist(), g.passed.tolist()) if not miss else np.nan
+        ok = g[g.passed] if g.passed.any() else g.head(1)
+        top = ok.sort_values("p", ascending=False).rule_id.iloc[0] if not miss else ""
+        rows.append({"text_id": tid, "condition": cond, "variant": var, "p_violation": p, "n_rules": len(g),
+                     "n_passed": int(g.passed.sum()), "n_missing": miss, "top_rule": top})
+    agg = pd.DataFrame(rows)
     agg["model"] = agg.variant.replace({"team_v0": "shieldgemma"})   # team_v0 = 기준 ShieldGemma와 같은 값
     return agg.drop(columns="variant")
 
@@ -261,14 +307,18 @@ def flips(p_old, p_new, y, thr_old, thr_new=None) -> dict:
 
 
 def recompute_base(cache: pd.DataFrame, found: pd.Series, variant: str, top_n: int = 5) -> pd.DataFrame:
-    """τ·우선순위를 바꿔 찾은 규칙이 달라졌을 때 '기본' 조건 위반 확률을 판정 캐시로 다시 계산.
-    found: text_id → 찾은 잎 목록. 캐시에 없는 (텍스트, 규칙) 쌍은 missing으로 돌려줌 → 판정 후 다시 계산."""
-    c = cache[(cache.variant == variant) & (~cache.with_examples)].set_index(["text_id", "rule_id"]).p
+    """τ·우선순위를 바꿔 후보가 달라졌을 때 '기본' 조건 위반 확률을 판정 캐시로 다시 계산.
+    found: text_id → [(leaf, passed), ...] (candidates의 결과). 캐시에 없는 쌍은 missing으로 돌려줌."""
+    c = cache[(cache.variant == variant) & (cache.with_examples.astype(str) == "False")] \
+        .drop_duplicates(["text_id", "rule_id"], keep="last").set_index(["text_id", "rule_id"]).p
     rows, missing = [], []
-    for tid, leaves in found.items():
-        ps = []
-        for r in list(leaves)[:top_n]:
-            v = c.get((tid, r))
-            (ps.append(v) if v is not None and not pd.isna(v) else missing.append((tid, r)))
-        rows.append({"text_id": tid, "p_violation": max(ps) if ps and len(ps) == min(top_n, len(leaves)) else np.nan})
+    for tid, cands in found.items():
+        ps, ok, miss = [], [], False
+        for leaf, passed in list(cands)[:top_n]:
+            v = c.get((tid, leaf))
+            if v is None or pd.isna(v):
+                missing.append((tid, leaf)); miss = True
+            else:
+                ps.append(v); ok.append(passed)
+        rows.append({"text_id": tid, "p_violation": np.nan if miss else final_probability(ps, ok)})
     return pd.DataFrame(rows), pd.DataFrame(missing, columns=["text_id", "rule_id"])

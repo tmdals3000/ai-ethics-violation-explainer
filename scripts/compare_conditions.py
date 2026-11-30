@@ -8,7 +8,7 @@ PDF P4 지표
   → 규칙마다 '그 규칙이 정답인 텍스트'만 모아 네 조건의 AUC를 계산 (그 텍스트들에서는 그 규칙이 트리에서 빠짐)
 
 출력
-  reports/conditions_metrics.csv   출처·모델·조건별 ROC-AUC, PR-AUC, F1, κ (임계값은 조건마다 dev κ 최대, --thr-by f1 가능)
+  reports/conditions_metrics.csv   출처·모델·조건별 ROC-AUC, PR-AUC, F1, κ (임계값은 조건마다 dev F1 최대 = 공식, --thr-by kappa 가능)
   reports/unseen_rules.csv         실험 규칙 × 모델별 네 조건 AUC, 하락폭, 회복폭 (건수 포함)
   reports/team_versions.csv        팀 판정기 버전별 dev 지표 기록 (실행할 때마다 쌓임, 같은 결과는 한 번만)
   reports/conditions_summary.md
@@ -44,16 +44,12 @@ def load_baseline(files, ids):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--baseline", nargs="*", default=[], help="Llama Guard·Qwen3Guard 판정 파일 (기본: judgments_baseline_*.csv 전부)")
-    ap.add_argument("--thr-by", default="kappa", choices=["kappa", "f1"],
+    ap.add_argument("--thr-by", default="f1", choices=["f1", "kappa"],
                     help="임계값 기준 (기본 kappa: F1 최대가 '전부 위반'으로 무너지는 것을 막음)")
     ap.add_argument("--note", default="", help="버전 기록에 남길 메모 (예: '예시 2개씩')")
     args = ap.parse_args()
 
     need("judgments_conditions.csv", "rule_search.csv", "rule_tree.csv")
-<<<<<<< Updated upstream
-    j = pd.read_csv(PROCESSED / "judgments_conditions.csv").dropna(subset=["p_violation"])
-    rs = pd.read_csv(PROCESSED / "rule_search.csv", usecols=["text_id", "excl_unit"])
-=======
     j = pd.read_csv(PROCESSED / "judgments_conditions.csv")
     empty = j[j.p_violation.isna()]
     if len(empty):
@@ -62,7 +58,6 @@ def main():
         print("  → python scripts/spark_conditions.py 를 같은 변형으로 다시 실행하면 이어서 채웁니다.\n")
     j = j.dropna(subset=["p_violation"])
     rs = pd.read_csv(PROCESSED / "rule_search.csv", usecols=["text_id", "excl_unit"], keep_default_na=False)
->>>>>>> Stashed changes
     names = pd.read_csv(PROCESSED / "rule_tree.csv", keep_default_na=False).set_index("node_id").name
     info = j.drop_duplicates("text_id")[["text_id", "source", "split", "human_label"]]
     base = load_baseline(args.baseline, set(info.text_id))
@@ -83,6 +78,7 @@ def main():
 
     # 2) 처음 보는 규칙: 실험 규칙(정답 중분류)마다 네 조건 AUC
     jj = j.merge(rs, on="text_id")
+    jj = jj[jj.excl_unit.fillna("") != ""]                    # 처음 보는 규칙: 정답 규칙이 있는 DNA·Jigsaw만
     rows = []
     for (src, split, unit, model), g in jj.groupby(["source", "split", "excl_unit", "model"]):
         w = g.pivot_table(index="text_id", columns="condition", values="p_violation")
@@ -114,8 +110,11 @@ def main():
     t["variant"] = t.model.astype(str).replace({"shieldgemma": "team_v0"})
     t["condition"] = t.condition.astype(str)
     t["note"] = (args.note + " " if args.note else "") + f"thr={args.thr_by}"
+    from team_judge import VARIANTS, WHY
+    t["what"] = t.variant.map(VARIANTS).fillna("")             # 무엇을 바꿨나
+    t["why"] = t.variant.map(WHY).fillna("")                   # 왜 바꿨나 (회의: 실험마다 이유를 남길 것)
     keep = ["run_at", "variant", "source", "condition", "split", "n", "violations", "roc_auc", "pr_auc",
-            "threshold", "f1", "precision", "recall", "kappa_human", "note"]
+            "threshold", "f1", "precision", "recall", "kappa_human", "note", "what", "why"]
     t = t[keep].round(4)
     logf = REPORTS / "team_versions.csv"
     if logf.exists():

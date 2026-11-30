@@ -34,8 +34,8 @@ import argparse
 import numpy as np
 import pandas as pd
 
-from analysis import Tree, bfs
-from common import PROCESSED, need, REPORTS
+from analysis import Tree, bfs, candidates
+from common import PROCESSED, REPORTS, TOP_K, TREE_FOR, need
 from data_overview import md_table
 
 DELTA = 0.02
@@ -48,6 +48,15 @@ def search_source(tree: Tree, sims: pd.DataFrame, gold: pd.DataFrame, tau: float
     for rec, g in zip(sims[["text_id"] + node_cols].itertuples(index=False), gold.itertuples(index=False)):
         sim = dict(zip(node_cols, rec[1:]))
         leaves, n_cmp, kept, fb = bfs(tree, sim, tau, start)
+        cand = candidates(tree, sim, tau, start, TOP_K)          # 공식 '기본' 조건 후보: 유사도 상위 5개 + τ 통과
+        enc = lambda cs: ";".join(f"{l}:{int(ok)}" for l, ok in cs)
+        if not g.gold_leaf:                                      # 정답 규칙 없음 (ProsocialDialog): 찾기 결과만
+            top1 = leaves[0]
+            rows.append({"text_id": rec[0], "tau": tau, "found_leaves": ";".join(leaves), "n_found": len(leaves),
+                         "top1": top1, "top1_sim": round(float(sim[top1]), 4), "gold_leaf": "",
+                         "n_compared": n_cmp, "efficiency": round(n_cmp / tree.n_nodes, 4), "fallback": fb,
+                         "cand_top5": enc(cand), "cand_top5_excl": "", "excl_unit": "", "found_leaves_excl": ""})
+            continue
         gold_path = [x for x in (g.gold_l1, g.gold_l2, g.gold_l3) if x]
         top1 = leaves[0]
         fpath = tree.path(top1)
@@ -66,6 +75,7 @@ def search_source(tree: Tree, sims: pd.DataFrame, gold: pd.DataFrame, tau: float
         hi, _, _, _ = bfs(tree, sim, tau + DELTA, start)
         unit = tree.unit_of(g.gold_leaf)                 # '규칙 제외' 실험 단위 (정답의 중분류)
         excl = bfs(tree, sim, tau, start, exclude={unit})[0] if with_excl else []
+        cand_ex = candidates(tree, sim, tau, start, TOP_K, exclude={unit}) if with_excl else []
         rows.append({
             "text_id": rec[0], "tau": tau, "found_leaves": ";".join(leaves), "n_found": len(leaves),
             "top1": top1, "top1_sim": round(float(sim[top1]), 4),
@@ -82,6 +92,7 @@ def search_source(tree: Tree, sims: pd.DataFrame, gold: pd.DataFrame, tau: float
             "n_compared": n_cmp, "efficiency": round(n_cmp / tree.n_nodes, 4),
             "boundary": (lo[0] != top1) or (hi[0] != top1), "fallback": fb,
             "excl_unit": unit, "found_leaves_excl": ";".join(excl),
+            "cand_top5": enc(cand), "cand_top5_excl": enc(cand_ex),
         })
     return pd.DataFrame(rows)
 
@@ -105,21 +116,39 @@ def main():
                     help="2 = 중분류부터 거름 (PDF 2주차 정의, 기본), 1 = 대분류부터 (1주차 구현)")
     args = ap.parse_args()
     fixed = {k: float(v) for k, v in (x.split("=") for x in args.tau)}
+    # 정답 규칙이 없는 출처의 τ: top-3로 고를 수 없어 dev '기본' 판정 ROC-AUC로 고름 (scripts/tau_judge_sweep.py)
+    # Prosocial: DNA τ(0.222)면 88%가 통과 후보 없이 1위 후보만 씀 → 0.05에서 모든 모델 AUC가 가장 높은 구간 (12/01, dev 300)
+    NO_GOLD_TAU = {"prosocial": 0.05}
 
     need("rule_tree.csv", "similarity.parquet", "gold_paths.csv", "texts_all.csv")
     tree_df = pd.read_csv(PROCESSED / "rule_tree.csv", keep_default_na=False)
     sims = pd.read_parquet(PROCESSED / "similarity.parquet")
     gold = pd.read_csv(PROCESSED / "gold_paths.csv", keep_default_na=False)
     texts = pd.read_csv(PROCESSED / "texts_all.csv", keep_default_na=False, usecols=["text_id", "source", "split"])
-    df = sims.merge(gold, on="text_id").merge(texts, on="text_id")
+    df = sims.merge(texts, on="text_id").merge(gold, on="text_id", how="left")
+    for c in ["gold_l1", "gold_l2", "gold_l3", "gold_leaf"]:
+        df[c] = df[c].fillna("")
     REPORTS.mkdir(parents=True, exist_ok=True)
 
-    results, sweeps, out = [], [], ["# 규칙 찾기(BFS) 결과", ""]
+    results, sweeps, out, chosen = [], [], ["# 규칙 찾기(BFS) 결과", ""], {}
     for src in sorted(df.source.unique()):
-        tree = Tree(tree_df, src)
+        tree = Tree(tree_df, TREE_FOR.get(src, [src]))
         d = df[df.source == src].reset_index(drop=True)
         cols = [c for c in d.columns if c in tree.level]
         dev = d[d.split == "dev"]
+        if not (d.gold_leaf != "").any():                        # 정답 없음 (Prosocial): 그 트리 출처의 τ를 씀
+            base_src = TREE_FOR.get(src, [src])[0]
+            tau = fixed.get(src, NO_GOLD_TAU.get(src, chosen.get(base_src)))
+            if tau is None:
+                print(f"{src}: 트리 출처 {base_src}의 τ가 없어 건너뜀"); continue
+            r = search_source(tree, d[["text_id"] + cols], d[["gold_l1", "gold_l2", "gold_l3", "gold_leaf"]], tau,
+                              args.start_level)
+            r.insert(1, "source", src); r.insert(2, "split", d.split.values)
+            results.append(r)
+            out += [f"## {src} (정답 규칙 없음, {base_src} 트리에서 찾음, τ = {tau:.3f})", "",
+                    f"텍스트 {len(r):,}건 · 평균 효율 {r.efficiency.mean():.3f} · 후보 5개 중 τ를 넘은 규칙이 하나도 "
+                    f"없는 텍스트 {(~r.cand_top5.str.contains(':1')).mean():.1%} (상위 1개 확률을 씀)", ""]
+            continue
         vals = dev[cols].to_numpy().ravel()
         taus = np.unique(np.quantile(vals[~np.isnan(vals)], np.linspace(0.05, 0.95, 19)).round(3))
         sw = sweep(tree, dev[["text_id"] + cols], dev[["gold_l1", "gold_l2", "gold_l3", "gold_leaf"]], taus,
@@ -135,6 +164,7 @@ def main():
             tau = float(best.tau)
             how = (f"dev에서 top-3를 최고치({sw.top3.max():.3f})의 {args.max_top3_loss * 100:.0f}%p 이내로 "
                    f"지키면서 비교 노드가 가장 적은 값")
+        chosen[src] = tau
         r = search_source(tree, d[["text_id"] + cols], d[["gold_l1", "gold_l2", "gold_l3", "gold_leaf"]], tau,
                           args.start_level)
         r.insert(1, "source", src)

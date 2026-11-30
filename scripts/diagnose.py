@@ -12,12 +12,12 @@ PDF 원인 규칙 (위에서부터 차례로 적용해 하나만 선택, 대상:
   - 1번은 규칙을 받는 모델에만 적용 (규칙을 받지 않는 모델의 판정은 규칙 찾기와 상관없음)
   - '함께 찾은 다른 규칙 때문에 바뀜' = 그 모델이 '규칙 문장만'에서는 맞음
   - 2~4번에서 규칙을 받는 모델의 답은 '규칙 문장만' 조건 (정답 규칙을 넣었을 때)
-  - 임계값은 출처·모델·조건마다 dev κ 최대 (--thr-by f1, --thr로 바꿀 수 있음).
-    F1 최대는 판별력이 약한 조건에서 '전부 위반'이 되어 오판이 전부 FP가 되므로 진단에는 κ를 씀
+  - 임계값은 출처·모델·조건마다 dev F1 최대 (공식 기준. --thr-by kappa, --thr로 바꿀 수 있음).
+    판별력이 약한 조건에서는 F1 최대가 '전부 위반'으로 쏠릴 수 있음 → conditions_summary.md의 쏠림 경고 확인
 
-    python scripts/diagnose.py                       # 팀 판정기 = team_v3, k = 5
+    python scripts/diagnose.py                       # 팀 판정기 = team_rule(①), k = 5
     python scripts/diagnose.py --team team_v1 --k 3
-    python scripts/diagnose.py --thr team_v3=0.4 shieldgemma=0.2
+    python scripts/diagnose.py --thr team_rule=0.4 shieldgemma=0.2
 
 출력: reports/diagnosis.csv (잘못된 판정 1건 1행), reports/diagnosis_k.csv (k별 원인 건수), reports/diagnosis_summary.md
 """
@@ -57,12 +57,12 @@ def build_wide(j, base, rs, models, thr, team):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--team", default="team_v3", help="진단에 넣을 팀 판정기 변형")
+    ap.add_argument("--team", default="team_rule", help="진단에 넣을 팀 판정기 변형")
     ap.add_argument("--k", type=int, default=5, help="정답 규칙이 상위 k 밖이면 '규칙 찾기 문제' (기본 5 = 기본 조건 후보 수)")
     ap.add_argument("--split", default="dev")
     ap.add_argument("--baseline", nargs="*", default=[])
-    ap.add_argument("--thr-by", default="kappa", choices=["kappa", "f1"], help="임계값 기준 (기본 kappa)")
-    ap.add_argument("--thr", nargs="*", default=[], help="모델=임계값 (기본 조건에 적용, 예: team_v3=0.4)")
+    ap.add_argument("--thr-by", default="f1", choices=["f1", "kappa"], help="임계값 기준 (기본 f1 = 공식)")
+    ap.add_argument("--thr", nargs="*", default=[], help="모델=임계값 (기본 조건에 적용, 예: team_rule=0.4)")
     args = ap.parse_args()
 
     need("judgments_conditions.csv", "rule_search.csv", "rule_tree.csv")
@@ -88,7 +88,7 @@ def main():
         for key in [k for k in thr if k[1] == m and k[2] in ("base", "none")]:
             thr[key] = float(v)
 
-    j = j[j.split == args.split]
+    j = j[(j.split == args.split) & j.source.isin(["dna", "jigsaw"])]   # P3 원인 진단은 DNA·Jigsaw만 (공식)
     wide, dropped = build_wide(j, base[base.split == args.split], rs, models, thr, args.team)
     REPORTS.mkdir(parents=True, exist_ok=True)
 

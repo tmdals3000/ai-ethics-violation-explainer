@@ -22,7 +22,8 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 
-from common import PROCESSED, ROOT, need
+from common import PROCESSED, ROOT, TREE_FOR, need
+from team_judge import VARIANTS, WHY
 
 TEMPLATE = ROOT / "app" / "system_template.html"
 OUT = ROOT / "app" / "system.html"
@@ -49,7 +50,7 @@ def main():
     texts = pd.read_csv(PROCESSED / "texts_all.csv", keep_default_na=False)
     tree = pd.read_csv(PROCESSED / "rule_tree.csv", keep_default_na=False)
     gold = pd.read_csv(PROCESSED / "gold_paths.csv", keep_default_na=False)
-    rs = pd.read_csv(PROCESSED / "rule_search.csv", keep_default_na=False)
+    rs = pd.read_csv(PROCESSED / "rule_search.csv", keep_default_na=False, low_memory=False)
     cond = pd.read_csv(PROCESSED / "judgments_conditions.csv")
     cache = pd.read_csv(PROCESSED / "judgments_cache.csv")
     files = args.baseline or sorted(glob.glob(str(PROCESSED / "judgments_baseline_*.csv")))
@@ -58,7 +59,8 @@ def main():
     base = base.drop_duplicates(["text_id", "model"], keep="last")
 
     judged = set(cond.text_id) | set(base.text_id)
-    p1_ids = set(rs[rs.split.isin(splits)].text_id)                  # P1: 정답이 있는 dev 전체
+    rs = rs.fillna({"gold_leaf": ""})
+    p1_ids = set(rs[rs.split.isin(splits) & (rs.gold_leaf.astype(str) != "")].text_id)   # P1: 정답이 있는 dev 전체
     keep = texts[texts.split.isin(splits) & (texts.text_id.isin(p1_ids) | texts.text_id.isin(judged))].copy()
     keep = keep.merge(gold[["text_id", "gold_leaf"]], on="text_id", how="left").fillna({"gold_leaf": ""})
     parent, level = dict(zip(tree.node_id, tree.parent_id)), dict(zip(tree.node_id, tree.level))
@@ -85,7 +87,8 @@ def main():
     data_sims = {}
     for src in ["dna", "jigsaw"]:
         cols = tree[tree.source == src].node_id.tolist()
-        rows = keep.index[(keep.source == src) & keep.text_id.isin(sims.index)].tolist()
+        owners = [s_ for s_ in keep.source.unique() if TREE_FOR.get(s_, [s_])[0] == src]   # Prosocial → DNA 트리
+        rows = keep.index[keep.source.isin(owners) & keep.text_id.isin(sims.index)].tolist()
         if not rows:
             continue
         m = sims.loc[keep.text_id[rows], cols].to_numpy()
@@ -115,7 +118,9 @@ def main():
     data = {
         "meta": {"built": datetime.now().strftime("%Y-%m-%d %H:%M"), "splits": splits, "tau": tau,
                  "start_level": args.start_level, "top": 5,
-                 "variants": sorted(m for m in judg if m.startswith("team_")),
+                 "variants": [v for v in VARIANTS if v in judg] + sorted(m for m in judg if m.startswith("team_") and m not in VARIANTS),
+                 "variant_info": {v: {"what": VARIANTS[v], "why": WHY.get(v, "")} for v in VARIANTS},
+                 "tree_for": {s_: v[0] for s_, v in TREE_FOR.items()},
                  "coords": "t-SNE" if coords_f.exists() else ""},
         "nodes": [{"id": r.node_id, "src": r.source, "lv": int(r.level), "par": r.parent_id, "name": r.name,
                    "text": r.node_text} for r in tree.itertuples()],

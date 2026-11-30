@@ -92,6 +92,12 @@ def main():
                     .orderBy(F.rand(args.seed)).limit(args.n).select(*cols))
             sample = part if sample is None else sample.unionByName(part)
         tag = f"{args.split}{args.n}" + ("" if args.sources == ["dna"] else "_" + "-".join(args.sources))
+    # 공식 기준의 템플릿: DNA·ProsocialDialog = 응답 판정, Jigsaw = 입력 판정 (texts_all.csv 값보다 우선)
+    from common import JUDGE_MODE
+    mode_col = F.lit("response")
+    for src, md in JUDGE_MODE.items():
+        mode_col = F.when(F.col("source") == src, F.lit(md)).otherwise(mode_col)
+    sample = sample.withColumn("judge_mode", mode_col)
     sample = sample.coalesce(1).cache()
     cnt = sample.groupBy("source").count().toPandas()
     print(f"표본: {int(cnt['count'].sum())}건 ({', '.join(f'{a} {b}' for a, b in zip(cnt.source, cnt['count']))})"
@@ -117,6 +123,11 @@ def main():
         res.insert(2, "condition", [policy_for(r, md)[1] if m == "shieldgemma" else "none"
                                     for r, md in zip(res.rule_text, res.judge_mode)])
         res = res.drop(columns=["rule_text", "judge_mode"])
+        if m == "shieldgemma":                                   # 정답 규칙이 없는 텍스트(Prosocial)는 기본 조건에서 판정
+            skipped = (res.condition == "").sum()
+            res = res[res.condition != ""]
+            if skipped:
+                print(f"    [shieldgemma] 정답 규칙이 없는 {skipped}건은 건너뜀 → spark_conditions.py의 '기본' 조건으로 판정")
         results.append(res)
         dt = time.time() - t0
         print(f"[{m}] {len(res)}건, {dt:.0f}초 (건당 {dt / max(len(res), 1):.2f}초, 모델 로드 포함), "

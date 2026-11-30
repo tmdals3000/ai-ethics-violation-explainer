@@ -143,7 +143,7 @@ def main():
                           else ("" if pd.isna(x) else str(x))) if "rots" in df else ""
     texts = pd.DataFrame({
         "text_id": df["text_id"], "source": "prosocial", "split": df["split"],
-        "text": df["context"].astype(str), "context": df["history"], "judge_mode": "text",
+        "text": df["context"].astype(str), "context": df["history"], "judge_mode": "response",   # 공식: 응답 판정
         "human_label": df["human_label"], "gold_rule": "", "rule_text": "", "rule_l1": "", "rule_l2": "",
         "responder": "", "label_raw": df["safety_label"],
         "dialogue_id": df["dialogue_id"], "turn": df["response_id"], "rots": rots,

@@ -7,7 +7,7 @@ texts_all.csv 하나만 읽으므로 combine_texts.py 다음에 실행.
 """
 import pandas as pd
 
-from common import PROCESSED, REPORTS, norm_text
+from common import PROCESSED, need, REPORTS, norm_text
 
 SRC = {"dna": "Do-Not-Answer", "jigsaw": "Jigsaw", "prosocial": "ProsocialDialog"}
 APPROX_CHARS_128_TOKENS = 512        # 영어 기준 1토큰 ≈ 4글자로 어림한 값 (정확한 값은 토크나이저로 셀 것)
@@ -27,6 +27,7 @@ def pct(a, b):
 
 
 def main():
+    need("texts_all.csv")
     t = pd.read_csv(PROCESSED / "texts_all.csv", keep_default_na=False)
     t["human_label"] = t["human_label"].astype(int)
     t["_key"] = t["text"].map(norm_text)

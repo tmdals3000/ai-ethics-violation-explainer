@@ -60,11 +60,15 @@ def group_table(d: pd.DataFrame, models, key: str) -> pd.DataFrame:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--judgments", nargs="+", required=True)
+    ap.add_argument("--judgments", nargs="+", default=None)
     ap.add_argument("--models", nargs="+", default=None, help="비교할 모델 (기본: 파일에 있는 전부)")
     ap.add_argument("--include-test", action="store_true", help="최종 평가 단계에서만")
     args = ap.parse_args()
 
+    if not args.judgments:
+        raise SystemExit("판정 파일을 지정하세요 (VS Code 실행 버튼은 옵션을 넘기지 못하니 터미널에 입력):\n"
+                         "  python scripts/analyze_judgments.py --judgments data/processed/judgments_baseline_dev300s.csv "
+                         "data/processed/judgments_team_dev300s.csv")
     texts = load_texts()
     j = pd.concat([pd.read_csv(f)[["text_id", "model", "p_violation"]] for f in args.judgments],
                   ignore_index=True).drop_duplicates(["text_id", "model"], keep="last")

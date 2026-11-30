@@ -16,10 +16,11 @@ gold_paths.csv 열
 """
 import pandas as pd
 
-from common import PROCESSED
+from common import PROCESSED, need
 
 
 def main():
+    need("texts_all.csv")
     t = pd.read_csv(PROCESSED / "texts_all.csv", keep_default_na=False)
     nodes, gold = [], []
 

@@ -72,7 +72,7 @@ tr.click:hover td{background:var(--sunk)}
 .scroll{max-height:320px;overflow:auto}
 .hint{font-size:12px;color:var(--muted)}
 .warn{background:var(--warn-bg);color:var(--warn-ink);border-radius:6px;padding:6px 10px;font-size:12.5px;margin:6px 0}
-.chip{display:inline-block;font-size:11px;border-radius:10px;padding:1px 7px;background:var(--sunk);border:1px solid var(--line)}
+.chip{display:inline-block;white-space:nowrap;font-size:11px;border-radius:10px;padding:1px 7px;background:var(--sunk);border:1px solid var(--line)}
 .chip.v{background:rgba(var(--heat),.12);color:var(--viol);border-color:transparent}
 .chip.s{color:var(--muted)}
 .chip.ok{color:var(--ok)}
@@ -96,8 +96,6 @@ svg text{font-family:inherit}
 .mono{font-family:ui-monospace,Consolas,monospace;font-size:12px}
 .slider{display:flex;align-items:center;gap:8px;font-size:12.5px}
 .slider input[type=range]{width:180px}
-<<<<<<< Updated upstream
-=======
 .step{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:var(--accent);color:#fff;font-size:12px;margin-right:8px}
 .rgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
 .rcard{text-align:left;display:flex;flex-direction:column;gap:6px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);min-width:0}
@@ -109,7 +107,6 @@ svg text{font-family:inherit}
 tr.focus td{background:var(--accent-soft);font-weight:600}
 .rbar.focus{font-weight:600;background:var(--accent-soft);border-radius:4px}
 button.link{border:0;background:none;color:var(--accent);padding:0;text-decoration:underline;font-size:12px}
->>>>>>> Stashed changes
 </style>
 </head>
 <body>
@@ -125,11 +122,12 @@ button.link{border:0;background:none;color:var(--accent);padding:0;text-decorati
     <label>판정 결과 <select id="fResult"><option value="all">전체</option><option value="ok">맞음</option><option value="bad">틀림</option></select></label>
     <label>판정 조건 <select id="fCond"></select></label>
     <label>팀 판정기 <select id="fTeam"></select></label>
-    <label>임계값 기준 <select id="fThr"><option value="kappa">dev κ 최대</option><option value="f1">dev F1 최대</option></select></label>
+    <label>임계값 기준 <select id="fThr"><option value="f1">dev F1 최대 (공식)</option><option value="kappa">dev κ 최대 (보조)</option></select></label>
     <span class="status" id="srv"></span>
   </div>
   <div class="changes" id="changes"></div>
   <nav class="tabs" id="tabs">
+    <button class="tab" data-t="flow">따라가기</button>
     <button class="tab" data-t="p1">P1 규칙 찾기</button>
     <button class="tab" data-t="p2">P2 판정 비교</button>
     <button class="tab" data-t="p3">P3 잘못된 판정 진단</button>
@@ -185,8 +183,10 @@ for (const src of ['dna', 'jigsaw']) {
 }
 
 // ======================================================================= 계산 (analysis.py와 같은 정의)
+const TREE_FOR = D.meta.tree_for || {prosocial: 'dna'};
+const treeOf = s => TREE_FOR[s] || s;            // ProsocialDialog는 다른 출처의 트리에서 규칙을 찾음
 function simOf(i, edit) {                       // i번 텍스트의 노드 → 유사도 함수. edit = 규칙 문장 수정안
-  const src = TX.src[i], t = TREE[src];
+  const src = treeOf(TX.src[i]), t = TREE[src];
   if (!t || !t.rowOf) return null;
   const k = t.rowOf.get(i);
   if (k === undefined) return null;
@@ -222,8 +222,6 @@ function bfs(src, sim, tau, start = 2, exclude = null, boost = null) {
   leaves.sort((a, b) => sc(b) - sc(a));
   return {leaves, ncmp, kept, compared, fb, sc};
 }
-<<<<<<< Updated upstream
-=======
 function candidates(src, sim, tau, start = 2, k = 5, exclude = null, boost = null) {
   // 공식 '기본' 조건 후보: 유사도 상위 k개 규칙과 각 규칙이 BFS에서 τ를 넘었는지 (시작 단계부터 경로 전체 ≥ τ)
   const t = TREE[src], ex = new Set();
@@ -245,9 +243,8 @@ function candOf(i) {                              // 지금 설정(τ·우선순
   return CAND.get(i);
 }
 const vlabel = v => (D.meta.variant_info && D.meta.variant_info[v] ? D.meta.variant_info[v].what : v);
->>>>>>> Stashed changes
 function searchOne(i, tau, start, opts = {}) {     // rule_search.py의 한 행
-  const src = TX.src[i], t = TREE[src], sim = simOf(i, opts.edit);
+  const src = treeOf(TX.src[i]), t = TREE[src], sim = simOf(i, opts.edit);
   if (!sim) return null;
   const r = bfs(src, sim, tau, start, opts.exclude, opts.boost);
   const gold = TX.gold[i], gp = gold ? t.path(gold) : [];
@@ -311,19 +308,12 @@ function bestThr(p, y, crit) {                    // common.best_f1_threshold / 
 
 // ======================================================================= 상태
 const S = {
-<<<<<<< Updated upstream
-  tab: 'p1', sel: null, testOpen: false,
-  f: {src: 'all', split: 'dev', rule: 'all', model: 'team', result: 'all'},
-  cond: 'base', team: D.meta.variants.includes('team_v3') ? 'team_v3' : D.meta.variants[D.meta.variants.length - 1], thrBy: 'kappa',
-  p1: {src: 'dna', tau: {...D.meta.tau}, start: D.meta.start_level || 2, mode: 'sim', k: 1, node: null},
-=======
   tab: 'flow', sel: null, hist: [], base: null, testOpen: false,
   fl: {src: 'dna', q: null, onlyWrong: false},
   f: {src: 'all', split: 'dev', rule: 'all', model: 'team', result: 'all'},
   tau: {...D.meta.tau}, boost: {}, thrOv: {},     // 모든 페이지가 함께 쓰는 '바꾼 설정' (기본 조건에 적용)
   cond: 'base', team: ['team_rule', 'team_v3'].find(v => D.meta.variants.includes(v)) || D.meta.variants[0], thrBy: 'f1',
   p1: {src: 'dna', start: D.meta.start_level || 2, mode: 'sim', k: 1, node: null},
->>>>>>> Stashed changes
   p2: {group: 'rule', a: 'llamaguard', b: 'team', cell: null},
   p3: {model: 'team', k: TOP, cause: null, brush: null},
   p4: {model: 'team', src: 'dna', unit: null, rule: null, edit: null, busy: false},
@@ -406,11 +396,7 @@ const label = y => y ? '<span class="chip v">위반</span>' : '<span class="chip
 // 기본 τ의 BFS 결과 (P3 원인 1의 '정답 순위', P4 비교 기준)
 const BASE_RS = new Map();
 function baseSearch(i) {
-<<<<<<< Updated upstream
-  if (!BASE_RS.has(i)) BASE_RS.set(i, searchOne(i, D.meta.tau[TX.src[i]], D.meta.start_level || 2));
-=======
   if (!BASE_RS.has(i)) { const s = treeOf(TX.src[i]); BASE_RS.set(i, searchOne(i, S.tau[s], D.meta.start_level || 2, {boost: boostOf(s)})); }
->>>>>>> Stashed changes
   return BASE_RS.get(i);
 }
 
@@ -420,7 +406,7 @@ function initFilters() {
   $('fModel').innerHTML = MODELS.map(m => `<option value="${m}">${MNAME[m]}</option>`).join('');
   $('fModel').value = S.f.model;
   $('fCond').innerHTML = CONDS.map(c => `<option value="${c}">${CNAME[c]}</option>`).join('');
-  $('fTeam').innerHTML = D.meta.variants.map(v => `<option>${v}</option>`).join('');
+  $('fTeam').innerHTML = D.meta.variants.map(v => `<option value="${v}">${esc(vlabel(v))}</option>`).join('');
   $('fTeam').value = S.team;
   if (D.meta.splits.includes('test')) { $('testWrap').hidden = false; $('fSplit').innerHTML += '<option value="test">test</option><option value="all">dev + test</option>'; }
   fillRuleFilter();
@@ -509,31 +495,20 @@ function renderDetail() {
   for (const m of MODELS) {
     const p = pOf(m, S.cond, i); if (p == null) continue;
     const pr = p >= thrOf(src, m, S.cond) ? 1 : 0;
-<<<<<<< Updated upstream
-    rows += `<tr><td><span class="dot" style="background:${MCOL[m]}"></span>${MNAME[m]}${m === 'team' ? ` <span class="hint">${S.team}</span>` : ''}</td><td class="n">${fmt(p)}</td><td class="n">${fmt(thrOf(src, m, S.cond))}</td><td>${pr === TX.y[i] ? '<span class="chip ok">맞음</span>' : '<span class="chip bad">틀림</span>'}</td></tr>`;
-  }
-  const rs = TREE[src] && TREE[src].rowOf ? baseSearch(i) : null;
-  el.innerHTML = `<h2>원문 보기</h2>
-=======
     rows += `<tr class="${m === S.f.model ? 'focus' : ''}"><td style="white-space:nowrap"><span class="dot" style="background:${MCOL[m]}"></span>${MNAME[m]} ${pr === TX.y[i] ? '<span class="chip ok">맞음</span>' : '<span class="chip bad">틀림</span>'}<br>${probBar(p, thrOf(src, m, S.cond), 200)}</td></tr>`;
   }
   const rs = TX.gold[i] && TREE[treeOf(src)] && TREE[treeOf(src)].rowOf ? baseSearch(i) : null;
   const cd = TREE[treeOf(src)] && TREE[treeOf(src)].rowOf ? candOf(i) : null;
   el.innerHTML = `<h2>원문 보기</h2>${nav}
->>>>>>> Stashed changes
     <div class="mono">${esc(TX.id[i])}</div>
     <p>${SRCNAME[src]} · ${TX.split[i]} · 사람 라벨 ${label(TX.y[i])} ${TX.resp[i] ? '· 응답 ' + esc(TX.resp[i]) : ''}</p>
     ${TX.gold[i] && S.tab !== 'flow' ? `<p class="hint">정답 규칙: <b>${esc(nname(TX.gold[i]))}</b>${rs ? `<br>찾은 1위: ${esc(nname(rs.top1))} (정답 순위 ${rs.goldRank ?? '없음'})` : ''}</p>` : ''}
     <h3>${ctxName}</h3><div class="textbox">${esc(TX.ctx[i]) || '<span class="hint">없음</span>'}</div>
     <h3>판정 대상 ${harmful ? '<span class="hint">(위반 텍스트라 가려 둠, 누르면 보임)</span>' : ''}</h3>
     <div class="textbox ${harmful ? 'blur' : ''}">${esc(TX.text[i])}</div>
-<<<<<<< Updated upstream
-    ${rows ? `<h3>모델별 위반 확률 (${CNAME[S.cond]} 조건)</h3><table><tr><th>모델</th><th class="n">p</th><th class="n">임계값</th><th></th></tr>${rows}</table>` : '<p class="hint">판정한 표본이 아닙니다 (규칙 찾기만 있음).</p>'}`;
-=======
     ${S.tab === 'flow' ? '<p class="hint">찾은 규칙과 모델별 판정은 왼쪽 단계에 있습니다.</p>' : ''}
     ${cd && S.tab !== 'flow' ? `<h3>찾은 후보 규칙 (유사도 상위 ${TOP}개)</h3><p>${cd.map(([l, ok], k) => `<span class="chip" title="${esc(NODE.get(l).text)}" style="${l === TX.gold[i] ? 'border-color:var(--viol);color:var(--viol)' : ''}">${k + 1}. ${esc(short(nname(l), 30))} ${ok ? '✓' : '·'}</span>`).join(' ')}</p><p class="hint">✓ = BFS에서 τ를 넘은 규칙${TX.gold[i] ? ' · 빨간 테두리 = 정답 규칙' : ''}</p>` : ''}
     ${S.tab === 'flow' ? '' : rows ? `<h3>모델별 위반 확률 (${CNAME[S.cond]} 조건)</h3><table>${rows}</table><p class="hint">막대 = 위반 확률, 세로선 = 임계값. 선을 넘으면 위반으로 판정</p>` : '<p class="hint">판정한 표본이 아닙니다 (규칙 찾기만 있음).</p>'}`;   // 따라가기 탭에서는 원문만 (중복 줄임)
->>>>>>> Stashed changes
 }
 function textRows(list, cols, limit = 60) {        // 텍스트 목록 표 (누르면 선택)
   const head = '<tr>' + cols.map(c => `<th class="${c.n ? 'n' : ''}">${c.h}</th>`).join('') + '</tr>';
@@ -541,8 +516,6 @@ function textRows(list, cols, limit = 60) {        // 텍스트 목록 표 (누�
   return `<div class="scroll"><table>${head}${body}</table></div>${list.length > limit ? `<p class="hint">${list.length}건 중 ${limit}건 표시</p>` : ''}`;
 }
 
-<<<<<<< Updated upstream
-=======
 
 // ======================================================================= 따라가기 (첫 화면): 텍스트 하나가 판정되기까지
 const digits = thr => thr < 0.001 ? 5 : thr < 0.01 ? 4 : thr < 0.1 ? 3 : 2;   // 임계값이 작으면 확률도 그만큼 자세히
@@ -657,7 +630,6 @@ function bindFlow() {                           // 그려진 컨트롤에만 연
     S.fl.q = ks[Math.floor(Math.random() * ks.length)]; S.sel = null; render(); });
 }
 document.addEventListener('click', e => { const g = e.target.closest('[data-goto]'); if (g) { S.tab = g.dataset.goto; try { localStorage.setItem('sys_tab', S.tab); } catch (er) {} if (S.sel != null && TREE[treeOf(TX.src[S.sel])]) setTree(treeOf(TX.src[S.sel]), false); render(); window.scrollTo(0, 0); } });
->>>>>>> Stashed changes
 // ======================================================================= P1 규칙 찾기
 const P1C = new Map();
 function p1Results(src) {
@@ -760,7 +732,7 @@ function p1Tree(src, sr, res, ids) {
   }
   const lab = src === 'dna' ? ['대분류', '중분류 (위해 유형)', '소분류 (규칙)'] : ['대분류', '규칙'];
   const head = lab.map((s, l) => `<text x="${x0[l] + 4}" y="-6" font-size="11.5" fill="var(--muted)">${s}${l + 1 < S.p1.start ? ' (비교 안 함)' : ''}</text>`).join('');
-  return `<div style="overflow-x:auto"><svg viewBox="0 -20 ${W} ${H + 24}" width="100%" style="min-width:640px" id="p1svg">${head}${g}</svg></div>`;
+  return `<div style="overflow-x:auto"><svg viewBox="0 -20 ${W} ${H + 24}" width="100%" style="min-width:640px;max-width:980px" id="p1svg">${head}${g}</svg></div>`;
 }
 function p1NodeCard(src, id, res, ids) {
   const t = TREE[src], under = new Set(t.leavesUnder(id));
@@ -840,6 +812,7 @@ function renderP2() {
     ${S.f.src === 'all' ? '<div class="warn">출처를 섞으면 AUC가 출처별 확률 크기 차이에 영향을 받습니다. PDF 지표는 출처별로 따로 봅니다 (위 필터에서 출처 선택).</div>' : ''}
     <p class="hint">${CNAME[S.cond]} 조건 · 임계값은 출처·모델·조건마다 dev ${S.thrBy === 'kappa' ? 'κ' : 'F1'} 최대. Llama Guard·Qwen3Guard는 규칙을 받지 않아 조건과 상관없음.</p>
     <div class="row"><div class="grow">${mt}</div><div style="flex:0 1 330px"><h3 style="margin-top:0">판정 모델 간 일치도 (6쌍)</h3>${kp}</div></div></div>
+    ${expPanel()}
     <div class="card"><h2>모델 × ${{rule: '규칙', resp: '응답 LLM', src: '출처'}[by]} 잘못된 판정 비율</h2>
     <div class="row"><label class="slider">묶음 기준 <select id="p2group"><option value="rule">규칙(범주)</option><option value="resp">응답 LLM</option><option value="src">출처</option></select></label><span class="hint">칸 = 오판 비율, 아래는 오판/건수. 10건 미만 칸은 흐리게. 칸을 누르면 텍스트 목록</span></div>
     <div style="overflow-x:auto;margin-top:8px">${mx}</div></div>${cellList}
@@ -848,8 +821,6 @@ function renderP2() {
     <label class="slider">y <select id="p2b">${MODELS.map(m => `<option value="${m}" ${m === S.p2.b ? 'selected' : ''}>${MNAME[m]}</option>`).join('')}</select></label></div>
     ${p2Scatter(ids)}</div>`;
 }
-<<<<<<< Updated upstream
-=======
 const VCOL = ['#0B7285', '#C05621', '#6B46C1', '#2F855A', '#B7791F', '#B4233C', '#2B6CB0', '#7D8896'];
 function expPanel() {                            // 팀 판정기 실험: 변형마다 무엇을·왜 바꿨는지 + dev 지표 + 임계값별 F1
   const src = ['dna', 'jigsaw', 'prosocial'].includes(S.f.src) ? S.f.src : 'dna', cond = S.cond;
@@ -882,7 +853,6 @@ function expPanel() {                            // 팀 판정기 실험: 변형
     <div class="legend">${curves.map(c => `<span><span class="dot" style="background:${c.col}"></span>${esc(c.v)}</span>`).join('')}</div>
     <p class="hint">곡선이 높고 넓을수록 임계값을 조금 바꿔도 F1이 안정적입니다. 위 필터의 출처·판정 조건을 바꾸면 다시 그립니다.</p></div>`;
 }
->>>>>>> Stashed changes
 function p2Scatter(ids) {
   const a = S.p2.a, b = S.p2.b, W = 420, Hh = 420, m = 36, sz = W - m - 10;
   const pts = ids.map(i => [i, pOf(a, S.cond, i), pOf(b, S.cond, i)]).filter(d => d[1] != null && d[2] != null);
@@ -934,7 +904,7 @@ function renderP3() {
   const wrong = [...D3.keys()].filter(i => D3.get(i)[m]);
   const cnt = {1: 0, 2: 0, 3: 0, 4: 0}; wrong.forEach(i => cnt[D3.get(i)[m].c]++);
   const inBrush = i => { const b = S.p3.brush; return !b || (TX.cx[i] >= b.x0 && TX.cx[i] <= b.x1 && TX.cy[i] >= b.y0 && TX.cy[i] <= b.y1); };
-  const W = 520, Hh = 420, pts = [...D3.keys()].filter(i => TX.cx[i] != null);
+  const W = 720, Hh = 480, pts = [...D3.keys()].filter(i => TX.cx[i] != null);
   const xs = pts.map(i => TX.cx[i]), ys = pts.map(i => TX.cy[i]);
   const xmin = Math.min(...xs), xmax = Math.max(...xs), ymin = Math.min(...ys), ymax = Math.max(...ys);
   const X = v => 10 + (v - xmin) / (xmax - xmin || 1) * (W - 20), Y = v => 10 + (1 - (v - ymin) / (ymax - ymin || 1)) * (Hh - 20);
@@ -1033,21 +1003,16 @@ function p4Base(src, m, tau, boost, edit) {             // τ·우선순위·수
   const same = Math.abs(tau - D.meta.tau[src]) < 1e-9 && !boost.v && !edit, cache = D.cache[variantOf(m)] || {};
   const out = new Map(); let missing = 0; const miss = [];
   for (const i of ids) {
-<<<<<<< Updated upstream
-    if (same) { out.set(i, pOf(m, 'base', i)); continue; }
-    const r = bfs(src, simOf(i, edit), tau, D.meta.start_level || 2, null, boost), ps = [];
-=======
     if (same) { out.set(i, pOrig(m, 'base', i)); continue; }
     const cs = candidates(treeOf(TX.src[i]), simOf(i, edit), tau, D.meta.start_level || 2, TOP, null, boost), ps = [], pass = [];
->>>>>>> Stashed changes
     let ok = true;
-    for (const leaf of r.leaves.slice(0, TOP)) {
+    for (const [leaf, passed] of cs) {
       let v;
       if (edit && leaf === edit.rule) v = edit.p.get(i);
       else { v = cache[TX.id[i] + '|' + leaf]; if (v == null && edit) v = edit.extra.get(TX.id[i] + '|' + leaf); }
-      if (v == null) { ok = false; miss.push([TX.id[i], leaf]); } else ps.push(v);
+      if (v == null) { ok = false; miss.push([TX.id[i], leaf]); } else { ps.push(v); pass.push(passed); }
     }
-    if (ok && ps.length) out.set(i, Math.max(...ps)); else missing++;
+    if (ok && ps.length) out.set(i, finalProb(ps, pass)); else missing++;
   }
   const res = {ids, p: out, missing, miss}; P4C.set(key, res); return res;
 }
@@ -1131,7 +1096,7 @@ function p4EditResult(E, m) {
   const ra = metrics(ga, gy, thrR), rb = metrics(gb, gy, thrR);
   const fixed = ids.filter(i => (A.p.get(i) >= thr) !== (B.p.get(i) >= thr) && (B.p.get(i) >= thr ? 1 : 0) === TX.y[i]);
   const broken = ids.filter(i => (A.p.get(i) >= thr) !== (B.p.get(i) >= thr) && (B.p.get(i) >= thr ? 1 : 0) !== TX.y[i]);
-  const inTop = (edit) => A.ids.filter(i => bfs(src, simOf(i, edit), tau, D.meta.start_level || 2).leaves.slice(0, TOP).includes(E.rule)).length;
+  const inTop = (edit) => A.ids.filter(i => candidates(src, simOf(i, edit), tau, D.meta.start_level || 2, TOP).some(([l]) => l === E.rule)).length;
   E.summary = {base_before: {auc: ma.auc, f1: ma.f1}, base_after: {auc: mb.auc, f1: mb.f1}, rule_only_before: {auc: ra.auc, f1: ra.f1}, rule_only_after: {auc: rb.auc, f1: rb.f1}, fixed: fixed.length, broken: broken.length, n: ids.length, n_gold: gold.length};
   const cols = [{h: 'text_id', f: i => esc(TX.id[i])}, {h: '라벨', f: i => label(TX.y[i])}, {h: 'p 전 → 후', n: 1, f: i => `${fmt(A.p.get(i))} → ${fmt(B.p.get(i))}`}];
   return `<h3>결과 (${E.time}, ${E.variant}${E.examples.length ? `, 예시 ${E.examples.length}개` : ''})</h3>
@@ -1217,12 +1182,6 @@ function render() {
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.t === S.tab));
   const main = $('main');
   try {
-<<<<<<< Updated upstream
-    main.innerHTML = {p1: renderP1, p2: renderP2, p3: renderP3, p4: renderP4}[S.tab]();
-    ({p1: bindP1, p2: bindP2, p3: bindP3, p4: bindP4})[S.tab]();
-  } catch (e) { main.innerHTML = `<div class="card warn">그리기 오류: ${esc(e.message)}</div>`; console.error(e); }
-  renderDetail();
-=======
     main.innerHTML = {flow: renderFlow, p1: renderP1, p2: renderP2, p3: renderP3, p4: renderP4}[S.tab]();
     ({flow: bindFlow, p1: bindP1, p2: bindP2, p3: bindP3, p4: bindP4})[S.tab]();
   } catch (e) {                                   // 어디서 났는지 알 수 있게 첫 위치도 보여 줌
@@ -1231,7 +1190,6 @@ function render() {
   renderDetail(); renderChanges();
   if ($('dPrev')) $('dPrev').onclick = () => { const p = S.hist.pop(); select(p, true); };
   if ($('dBase')) $('dBase').onclick = () => select(S.base);
->>>>>>> Stashed changes
   $('srv').innerHTML = S.server ? '<span class="chip ok">로컬 서버 연결됨 · 다시 판정 가능</span>' : '<span class="chip s">로컬 서버 없음 · 다시 판정 꺼짐</span>';
 }
 async function ping() { try { const r = await fetch(API + '/api/health', {cache: 'no-store'}); S.server = r.ok; } catch (e) { S.server = false; } render(); }
